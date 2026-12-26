@@ -2279,12 +2279,15 @@ class Flip3D(Transform3D):
             A fixed `flip_axes` must then contain exactly one axis. Default: False.
 
     Targets:
-        volume, volumes, mask3d, masks3d, keypoints, gradient3d, displacement3d, vector_field3d, normal3d
+        volume, volumes, mask3d, masks3d, bboxes3d, keypoints, gradient3d, displacement3d, vector_field3d, normal3d
 
     Image types:
         uint8, float16, float32
 
     Note:
+        - Pass NumPy `bboxes3d` rows as `(x_min, y_min, z_min, x_max, y_max, z_max, ...)` in absolute voxel
+          coordinates. Upper bounds are exclusive, so the whole volume spans `[0, W) x [0, H) x [0, D)`.
+          Extra columns such as class IDs are preserved. Boxes are not clipped or filtered.
         - Load random single-axis recipes only with versions that support `single_axis`. Older versions can
           ignore this option and sample each allowed axis independently.
         - A realized reflection across an odd number of axes emits the `Flip3D` label-mapping event. Its semantic-mask
@@ -2307,20 +2310,21 @@ class Flip3D(Transform3D):
 
     """
 
-    _targets = VOLUME_GEOMETRIC_TARGETS
+    _targets = (*VOLUME_GEOMETRIC_TARGETS, "bboxes3d")
     _sampling_spatial_rank = None
     _replay_reference_shape = (3, "volume_shape")
 
     _target_apply_methods: ClassVar[Mapping[str, str]] = {
         "volumes": "_flip_batch",
         "masks3d": "_flip_batch",
+        "bboxes3d": "_flip_boxes",
     }
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         # The inherited batch handlers dispatch through the subclass's single-item methods.
         if cls._target_apply_methods is Flip3D._target_apply_methods:
-            cls._target_apply_methods = {}
+            cls._target_apply_methods = {"bboxes3d": "_flip_boxes"}
 
     class InitSchema(BaseTransformInitSchema):
         axes: tuple[AxisIndex3D, ...]
@@ -2438,6 +2442,15 @@ class Flip3D(Transform3D):
             return field
         order = tuple(-(3 - axis) if axis in flip_axes else 3 - axis for axis in (2, 1, 0))
         return reorient_vector_field(field, order, spatial_rank=3)
+
+    def _flip_boxes(
+        self,
+        bboxes3d: np.ndarray,
+        flip_axes: tuple[AxisIndex3D, ...],
+        volume_shape: tuple[int, int, int],
+        **params: Any,
+    ) -> np.ndarray:
+        return f3d.bboxes_flip_3d(bboxes3d, flip_axes, volume_shape)
 
     def apply_to_keypoints(
         self,
