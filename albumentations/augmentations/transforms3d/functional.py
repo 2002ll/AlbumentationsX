@@ -643,6 +643,24 @@ def keypoints_scale_3d(
     return result
 
 
+def bboxes_flip_3d(
+    bboxes3d: np.ndarray,
+    flip_axes: tuple[Literal[0, 1, 2], ...],
+    volume_shape: tuple[int, int, int],
+) -> np.ndarray:
+    """Reflect half-open XYZ cuboids using the sampled DHW axes, preserving trailing attributes."""
+    if not flip_axes or not bboxes3d.size:
+        return bboxes3d
+    result = bboxes3d.copy()
+    for axis in flip_axes:
+        lower = 2 - axis
+        upper = lower + 3
+        # A boundary at the far face is the axis length, not the last voxel index.
+        np.subtract(volume_shape[axis], bboxes3d[:, upper], out=result[:, lower])
+        np.subtract(volume_shape[axis], bboxes3d[:, lower], out=result[:, upper])
+    return result
+
+
 @handle_empty_array("keypoints")
 def keypoints_flip_3d(
     keypoints: np.ndarray,
