@@ -1459,6 +1459,41 @@ def test_random_rotate90_3d_random_mode_cannot_be_inverted():
         A.RandomRotate90_3D().inverse()
 
 
+@pytest.mark.parametrize("axes", [(), (0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)])
+def test_flip3d_boxes_match_voxel_masks_and_round_trip(axes: tuple[int, ...]) -> None:
+    volume = np.zeros((3, 5, 7), dtype=np.uint8)
+    boxes = np.array([[0, 1, 0, 2, 5, 1, 13], [4, 0, 1, 7, 3, 3, 42]], dtype=np.int32)
+    original = boxes.copy()
+    mask = np.zeros_like(volume)
+    for x0, y0, z0, x1, y1, z1, label in boxes:
+        mask[z0:z1, y0:y1, x0:x1] = label
+
+    flip = A.Flip3D(flip_axes=axes)
+    result = flip(volume=volume, mask3d=mask, bboxes3d=boxes)
+    np.testing.assert_array_equal(result["mask3d"], np.flip(mask, axis=axes))
+    for row, label in zip(result["bboxes3d"], original[:, -1], strict=True):
+        z, y, x = np.nonzero(result["mask3d"] == label)
+        np.testing.assert_array_equal(row, [x.min(), y.min(), z.min(), x.max() + 1, y.max() + 1, z.max() + 1, label])
+    np.testing.assert_array_equal(boxes, original, strict=True)
+    np.testing.assert_array_equal(flip(**result)["bboxes3d"], original, strict=True)
+
+
+def test_flip3d_boxes_replay_and_serialization() -> None:
+    volume = np.arange(105, dtype=np.uint8).reshape(3, 5, 7)
+    boxes = np.array([[0.5, 1, 0, 2.5, 2, 1, 9]], dtype=np.float32)
+    flip = A.from_dict(A.to_dict(A.Flip3D(single_axis=True)))
+    pipeline = A.ReplayCompose([flip])
+    pipeline.set_random_seed(42)
+    data = {"volume": volume, "bboxes3d": boxes}
+    recorded = pipeline(**data)
+    replayed = A.ReplayCompose.replay(recorded["replay"], **data)
+    np.testing.assert_array_equal(replayed["bboxes3d"], recorded["bboxes3d"], strict=True)
+    np.testing.assert_array_equal(replayed["volume"], recorded["volume"], strict=True)
+    assert not np.array_equal(recorded["bboxes3d"], boxes)
+    empty = boxes[:0]
+    np.testing.assert_array_equal(pipeline(volume=volume, bboxes3d=empty)["bboxes3d"], empty, strict=True)
+
+
 def test_flip3d_reflects_volume_mask_and_keypoints_without_reordering_axes():
     volume = np.arange(3 * 4 * 5 * 2, dtype=np.uint8).reshape(3, 4, 5, 2)
     mask3d = (volume[..., 0] % 2).astype(np.uint8)
